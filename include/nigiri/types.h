@@ -69,9 +69,9 @@ struct bitfield_view {
     auto self = *this;
     self.start_ = start_ + pos;
     self.end_ = self.start_ + count;
-    cista::verify(self.start_ + count < size(),
+    cista::verify(self.start_ + count <= size(),
                   "subview can't end after current view");
-    cista::verify(self.start_ < self.end_,
+    cista::verify(self.start_ <= self.end_,
                   "bitfield_view can't have negative length");
 
     return self;

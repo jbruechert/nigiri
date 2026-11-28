@@ -125,6 +125,9 @@ traffic_days_t merge_traffic_days(
         }
       }
 
+      std::cerr << "bitfield_view len: " << (end_date - start_date).count()
+                << std::endl;
+
       auto bv = bitfield_view{service_days}.subview(
           0, (end_date - start_date).count());
 
@@ -140,8 +143,9 @@ traffic_days_t merge_traffic_days(
         }
       }
     }
-
-    return s;
   }
+
+  return s;
+}
 
 }  // namespace nigiri::loader::gtfs
