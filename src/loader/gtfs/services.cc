@@ -129,7 +129,7 @@ traffic_days_t merge_traffic_days(
                 << std::endl;
 
       auto bv = bitfield_view{service_days}.subview(
-          0, (end_date - start_date).count());
+          0, std::min(kMaxDays, (end_date - start_date).count()));
 
       if (feed_end_date) {
         auto const days_before_end = (*feed_end_date - end_date).count();
