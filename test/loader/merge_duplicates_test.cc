@@ -1160,3 +1160,193 @@ TEST(loader, merge_inter_src_rail_prefix) {
   EXPECT_EQ(mav_run.stop_range_,
             (interval<stop_idx_t>{stop_idx_t{0U}, stop_idx_t{25U}}));
 }
+
+mem_dir zpcg_files() {
+  return mem_dir::read(R"__(
+# agency.txt
+agency_id,agency_name,agency_url,agency_timezone,agency_lang,agency_phone,agency_fare_url,agency_email
+zpcg,Željeznički prevoz Crne Gore,https://zpcg.me,Europe/Podgorica,cnr,+382 20 441 197,https://zpcg.me/en/lokalni-prevoz/prodajna-mjesta,info@zpcg.me
+
+# calendar_dates.txt
+service_id,date,exception_type
+svc_20261208,20261208,1
+
+# routes.txt
+route_id,agency_id,route_short_name,route_long_name,route_desc,route_type,route_url,route_color,route_text_color
+95,zpcg,,Bar - Beograd Centar,,105,,d82234,f6f6f6
+
+# trips.txt
+route_id,service_id,trip_id,trip_headsign,trip_short_name,direction_id,block_id
+95,svc_20261208,236,Beograd Centar,432,,
+
+# stops.txt
+stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon,zone_id,stop_url,location_type,parent_station,stop_timezone,wheelchair_boarding,platform_code,level_id
+1,,Bar,,42.087261,19.10549,,,0,,,0,,
+15,,Kolašin,,42.819553,19.53735,,,0,,,0,,
+18,,Mojkovac,,42.952843,19.586367,,,0,,,0,,
+22,,Bijelo Polje,,43.054348,19.769432,,,0,,,0,,
+23,,Spuž,,42.513458,19.201571,,,0,,,0,,
+24,,Danilovgrad,,42.559383,19.113745,,,0,,,0,,
+25,,Nikšić,,42.770466,18.944532,,,0,,,0,,
+26,,Prijepolje,,43.392849,19.640026,,,0,,,0,,
+27,,Priboj,,43.58189,19.524929,,,0,,,0,,
+28,,Užice,,43.853447,19.839695,,,0,,,0,,
+29,,Požega,,43.840408,20.028872,,,0,,,0,,
+3,,Sutomore,,42.139725,19.050251,,,0,,,0,,
+30,,Valjevo,,44.270599,19.907227,,,0,,,0,,
+31,,Beograd Centar,,44.793629,20.453129,,,0,,,0,,
+35,,Pričelje,,42.503899,19.223166,,,0,,,0,,
+36,,Ljutotuk,,42.550415,19.158199,,,0,,,0,,
+37,,Slap,,42.604195,19.088812,,,0,,,0,,
+38,,Bare Šumanovića,,42.619312,19.07802,,,0,,,0,,
+39,,Šobajići,,42.632301,19.061556,,,0,,,0,,
+40,,Ostrog,,42.653927,19.030651,,,0,,,0,,
+41,,Dabovići,,42.675941,19.017076,,,0,,,0,,
+42,,Stubica,,42.704201,18.971094,,,0,,,0,,
+43,,Crmnica,,42.210812,19.07502,,,0,,,0,,
+44,,Vranjina,,42.278465,19.129259,,,0,,,0,,
+45,,Morača,,42.315563,19.206709,,,0,,,0,,
+46,,Bioče,,42.527794,19.367311,,,0,,,0,,
+47,,Kruševački Potok,,42.663521,19.413712,,,0,,,0,,
+48,,Kos,,42.742294,19.496241,,,0,,,0,,
+49,,Padež,,42.793514,19.548443,,,0,,,0,,
+50,,Trebaljevo,,42.888294,19.542156,,,0,,,0,,
+51,,Žari,,42.985008,19.617933,,,0,,,0,,
+52,,Slijepač Most,,42.989681,19.685928,,,0,,,0,,
+53,,Ravna Rijeka,,42.987011,19.710154,,,0,,,0,,
+55,,Prijepolje teretna,,43.366436,19.633482,,,0,,,0,,
+6,,Golubovci,,42.343647,19.218266,,,0,,,0,,
+61,,Rakovica,,44.746651,20.442955,,,0,,,0,,
+62,,Kosjerić,,44.000431,19.91889,,,0,,,0,,
+65,,Lazarevac,,44.384876,20.245434,,,0,,,0,,
+66,,Lajkovac,,44.36787,20.164234,,,0,,,0,,
+8,,Podgorica,,42.432007,19.269415,,,0,,,0,,
+
+# stop_times.txt
+trip_id,arrival_time,departure_time,stop_id,stop_sequence,stop_headsign,pickup_type,drop_off_type,shape_dist_traveled,timepoint,continuous_pickup,continuous_drop_off
+236,20:10:43,20:10:43,1,10,,0,0,0.0,1,,
+236,20:24:43,20:29:43,3,20,,0,0,8713.416,1,,
+236,20:57:43,20:58:43,6,30,,0,0,39074.52,1,,
+236,21:09:43,21:20:43,8,40,,0,0,49806.547,1,,
+236,22:36:43,22:37:43,15,50,,0,0,114325.5,1,,
+236,22:54:43,22:55:43,18,60,,0,0,133705.406,1,,
+236,23:20:43,24:10:43,22,70,,0,0,158081.859,1,,
+236,25:00:43,25:02:43,55,80,,0,0,199192.859,1,,
+236,25:07:43,25:08:43,26,90,,0,0,202442.047,1,,
+236,26:07:43,26:08:43,27,100,,0,0,229776.563,1,,
+236,27:54:43,28:04:43,28,110,,0,0,291307.688,1,,
+236,28:25:43,28:26:43,29,120,,0,0,314179.125,1,,
+236,28:54:43,28:55:43,62,130,,0,0,336159.25,1,,
+236,29:50:43,29:51:43,30,140,,0,0,377328.125,1,,
+236,30:11:43,30:12:43,66,150,,0,0,402446.656,1,,
+236,30:18:43,30:19:43,65,160,,0,0,409653.625,1,,
+236,30:59:43,31:00:43,61,170,,0,0,460565.625,1,,
+236,31:08:43,31:18:43,31,180,,0,0,466401.656,1,,)__");
+}
+
+mem_dir srbijavoz_files() {
+  return mem_dir::read(R"__(
+# agency.txt
+agency_id,agency_name,agency_url,agency_timezone,agency_lang
+EFZ:72____:,Srbija Voz,https://srbijavoz.rs,Europe/Belgrade,sr
+
+# stops.txt
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,stop_timezone
+7200251,Земун,44.836710,20.371800,0,,Europe/Belgrade
+7200080,Београд центар,44.793630,20.453129,0,,Europe/Belgrade
+7200213,Раковица,44.746650,20.442955,0,,Europe/Belgrade
+7200111,Лазаревац,44.384890,20.245419,0,,Europe/Belgrade
+7200110,Лајковац,44.367870,20.164234,0,,Europe/Belgrade
+7200014,Ваљево,44.270600,19.907227,0,,Europe/Belgrade
+7200107,Косјерић,44.000430,19.918890,0,,Europe/Belgrade
+7200233,Пожега,43.840410,20.028872,0,,Europe/Belgrade
+7200208,Ужице,43.853447,19.839695,0,,Europe/Belgrade
+7200049,Прибој,43.581890,19.524930,0,,Europe/Belgrade
+7200050,Пријепоље,43.392850,19.640026,0,,Europe/Belgrade
+7200546,Пријепоље теретна,43.366436,19.633482,0,,Europe/Belgrade
+6231302,Bijelo Polje,43.054348,19.769432,0,,Europe/Belgrade
+6231305,Mojkovac,42.952843,19.586367,0,,Europe/Belgrade
+6231307,Kolašin,42.819553,19.537350,0,,Europe/Belgrade
+6231001,Podgorica,42.432007,19.269415,0,,Europe/Belgrade
+6231002,Golubovci,42.343647,19.218266,0,,Europe/Belgrade
+6294147,Sutomore,42.139725,19.050251,0,,Europe/Belgrade
+6231080,Bar,42.087260,19.105490,0,,Europe/Belgrade
+
+# routes.txt
+route_id,agency_id,route_short_name,route_long_name,route_type
+dtVAUoHsyzNCHRrjVzMvKQ,EFZ:72____:,B 433,,2
+
+# trips.txt
+route_id,service_id,trip_id,trip_headsign,direction_id,bikes_allowed,wheelchair_accessible
+dtVAUoHsyzNCHRrjVzMvKQ,svc_20261208,dtVAUoHsyzNCHRrjVzMvKQ,Bar,0,2,2
+
+# stop_times.txt
+trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type
+dtVAUoHsyzNCHRrjVzMvKQ,20:10:00,20:10:00,6231080,10
+dtVAUoHsyzNCHRrjVzMvKQ,20:24:00,20:29:00,6294147,20
+dtVAUoHsyzNCHRrjVzMvKQ,20:57:00,20:58:00,6231002,30
+dtVAUoHsyzNCHRrjVzMvKQ,21:09:00,21:20:00,6231001,40
+dtVAUoHsyzNCHRrjVzMvKQ,22:36:00,22:37:00,6231307,50
+dtVAUoHsyzNCHRrjVzMvKQ,22:54:00,22:55:00,6231305,60
+dtVAUoHsyzNCHRrjVzMvKQ,23:20:00,24:10:00,6231302,70
+dtVAUoHsyzNCHRrjVzMvKQ,25:00:00,25:02:00,7200546,80
+dtVAUoHsyzNCHRrjVzMvKQ,25:07:00,25:08:00,7200050,90
+dtVAUoHsyzNCHRrjVzMvKQ,26:07:00,26:08:00,7200049,100
+dtVAUoHsyzNCHRrjVzMvKQ,27:54:00,28:04:00,7200208,110
+dtVAUoHsyzNCHRrjVzMvKQ,28:25:00,28:26:00,7200233,120
+dtVAUoHsyzNCHRrjVzMvKQ,28:54:00,28:55:00,7200107,130
+dtVAUoHsyzNCHRrjVzMvKQ,29:50:00,29:51:00,7200014,140
+dtVAUoHsyzNCHRrjVzMvKQ,30:11:00,30:12:00,7200110,150
+dtVAUoHsyzNCHRrjVzMvKQ,30:18:00,30:19:00,7200111,160
+dtVAUoHsyzNCHRrjVzMvKQ,30:59:00,31:00:00,7200213,170
+dtVAUoHsyzNCHRrjVzMvKQ,31:08:00,31:18:00,7200080,180
+dtVAUoHsyzNCHRrjVzMvKQ,31:25:00,31:25:00,7200251,190
+
+# calendar_dates.txt
+service_id,date,exception_type
+svc_20261208,20261208,1
+
+# feed_info.txt
+feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date
+Srbija Voz,https://srbijavoz.rs,sr,20261208,20261208
+)__");
+}
+
+TEST(loader, merge_inter_src_rail_subsection) {
+  auto tt = timetable{};
+  auto ctx = loader::import_context{tt};
+
+  tt.date_range_ = {2026_y / December / 7, 2026_y / December / 9};
+  register_special_stations(tt, ctx);
+
+  load_timetable({}, source_idx_t{0}, zpcg_files(), tt, ctx);
+  load_timetable({}, source_idx_t{1}, srbijavoz_files(), tt, ctx);
+
+  auto opts = vector_map<source_idx_t, src_merge_options_t>{
+      src_merge_options_t{.merge_subsections = true},
+      src_merge_options_t{.merge_subsections = true}};
+
+  finalize(tt, ctx, finalize_options{.src_merge_options_ = opts});
+
+  auto td = transit_realtime::TripDescriptor();
+
+  *td.mutable_trip_id() = "236";
+  auto const zpcg_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2026_y / December / 8}, tt, nullptr,
+                             source_idx_t{0}, td)
+          .first;
+
+  *td.mutable_trip_id() = "dtVAUoHsyzNCHRrjVzMvKQ";
+  auto const srbijavoz_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2026_y / December / 8}, tt, nullptr,
+                             source_idx_t{1}, td)
+          .first;
+
+  ASSERT_TRUE(zpcg_run.valid());
+  ASSERT_TRUE(srbijavoz_run.valid());
+
+  EXPECT_EQ(zpcg_run.t_.t_idx_, srbijavoz_run.t_.t_idx_);
+
+  EXPECT_EQ(srbijavoz_run.stop_range_,
+            (interval<stop_idx_t>{stop_idx_t{0U}, stop_idx_t{19U}}));
+}
