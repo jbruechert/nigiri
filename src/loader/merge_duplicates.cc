@@ -32,6 +32,7 @@ bool is_duplicate(timetable const& tt,
                   route_idx_t const b_route,
                   transport_idx_t const a,
                   transport_idx_t const b,
+                  uint16_t const b_offset,
                   stop_idx_t const n_stops,
                   int const budget) {
   auto const time = [&](route_idx_t const r, transport_idx_t const t,
@@ -44,11 +45,12 @@ bool is_duplicate(timetable const& tt,
   for (auto i = stop_idx_t{0U}; i != n_stops; ++i) {
     if (i != 0U) {
       delta += std::abs(time(a_route, a, i, event_type::kArr) -
-                        time(b_route, b, i, event_type::kArr));
+                        time(b_route, b, i + b_offset, event_type::kArr));
     }
+
     if (i != n_stops - 1U) {
       delta += std::abs(time(a_route, a, i, event_type::kDep) -
-                        time(b_route, b, i, event_type::kDep));
+                        time(b_route, b, i + b_offset, event_type::kDep));
     }
     if (delta > budget) {
       return false;
@@ -60,12 +62,19 @@ bool is_duplicate(timetable const& tt,
 void repoint_trips(timetable& tt,
                    import_context& ctx,
                    transport_idx_t const from,
-                   transport_idx_t const to) {
+                   transport_idx_t const to,
+                   std::optional<uint16_t> from_offset_in_to = std::nullopt) {
   for (auto const merged_trips_idx : tt.transport_to_trip_section_[from]) {
     for (auto const trp : tt.merged_trips_[merged_trips_idx]) {
       for (auto& [t, range] : ctx.trip_transport_ranges_[trp]) {
         if (t == from) {
           t = to;
+
+          if (from_offset_in_to) {
+            range = interval<stop_idx_t>{
+                static_cast<stop_idx_t>(range.from_ + *from_offset_in_to),
+                static_cast<stop_idx_t>(range.to_ + *from_offset_in_to)};
+          }
         }
       }
     }
@@ -129,6 +138,75 @@ transport_idx_t merge(timetable& tt,
   return transport_idx_t::invalid();
 }
 
+transport_idx_t merge_subsection(timetable& tt,
+                                 import_context& ctx,
+                                 transport_idx_t const sub,
+                                 transport_idx_t const super,
+                                 uint16_t const sub_offset) {
+  auto const& bf_sub = tt.bitfields_[tt.transport_traffic_days_[sub]];
+  auto const& bf_super = tt.bitfields_[tt.transport_traffic_days_[super]];
+  auto const shared = bf_sub & bf_super;
+  assert(shared.any());
+
+  auto const rest_sub = bf_sub & ~shared;
+  auto const rest_super = bf_super & ~shared;
+
+  // CASE (1): A is subset of B => A disappears
+  if (rest_sub.none()) {
+    tt.transport_traffic_days_[sub] = kEmptyBitfieldIdx;
+    log(log_lvl::info, "merge_duplicates", "B replaced A completely");
+
+    repoint_trips(tt, ctx, sub, super, sub_offset);
+    return sub;
+  }
+
+  // NOT what we want for subset merging
+  // // CASE (2): B is subset of A => B disappears
+  // if (rest_super.none()) {
+  //   tt.transport_traffic_days_[super] = kEmptyBitfieldIdx;
+  //   repoint_trips(tt, ctx, super, sub);
+  //   return super;
+  // }
+
+  // CASE (3): Both trips survive (not 100% the same or subset relation)
+  // => 3.1 Remove intersection from A (-> B now represents A for common days)
+  // => 3.2 Point A's trip transport ranges to B
+
+  // Remove intersection from A.
+  tt.transport_traffic_days_[sub] = register_bitfield(tt, ctx, rest_sub);
+
+  // Collect subs's trips.
+  auto sub_trips = std::vector<std::pair<trip_idx_t, interval<stop_idx_t>>>{};
+  for (auto const merged_trips_idx : tt.transport_to_trip_section_[sub]) {
+    for (auto const a_trp : tt.merged_trips_[merged_trips_idx]) {
+      for (auto const& [t, a_stop_range] : ctx.trip_transport_ranges_[a_trp]) {
+        if (t == sub) {
+          sub_trips.emplace_back(a_trp, a_stop_range);
+        }
+      }
+    }
+  }
+
+  auto const has_super = [&](transport_range_t const& r) {
+    return r.first == super;
+  };
+
+  for (auto const& [trip, sub_stop_range] : sub_trips) {
+    auto ranges = ctx.trip_transport_ranges_[trip];
+
+    auto const b_stop_range = interval<stop_idx_t>{
+        static_cast<stop_idx_t>(sub_offset + sub_stop_range.from_),
+        static_cast<stop_idx_t>(sub_offset + sub_stop_range.to_)};
+
+    if (utl::none_of(ranges, has_super)) {
+      ranges.push_back(transport_range_t{super, b_stop_range});
+    }
+  }
+  log(log_lvl::info, "merge_duplicates", "Both remained");
+
+  return transport_idx_t::invalid();
+}
+
 void count_overlap(timetable const& tt,
                    transport_idx_t const a,
                    transport_idx_t const b,
@@ -176,12 +254,12 @@ void merge_route_pair(timetable& tt,
 
       auto const b_t = transport_idx_t{to_idx(b_range.from_) + bi};
 
-      // Whether the two are duplicates of each other is a property of the
-      // input: ask the traffic days as they were before any merging. Merging
-      // empties the absorbed transport's days, so the live state would hide
-      // every further duplicate of it - and report it as unique instead.
+      // Check if traffic days overlap.
+      // Needs to be done on original bitfields, since duplicate candidate
+      // route pairs where generated before any merging.
       if (!(tt.bitfields_[before[a_t]] & tt.bitfields_[before[b_t]]).any() ||
-          !is_duplicate(tt, ctx, a_route, b_route, a_t, b_t, n_stops, budget)) {
+          !is_duplicate(tt, ctx, a_route, b_route, a_t, b_t, 0U, n_stops,
+                        budget)) {
         continue;
       }
 
@@ -207,13 +285,105 @@ void merge_route_pair(timetable& tt,
   }
 }
 
-void merge_duplicates(timetable& tt,
-                      import_context& ctx,
-                      merge_threshold_t const& clasz_threshold,
-                      bool const intra_src,
-                      bool const inter_src,
-                      std::filesystem::path const& stats_dir,
-                      vector_map<source_idx_t, std::string> const& src_tags) {
+void merge_route_subsection(
+    timetable& tt,
+    import_context& ctx,
+    route_idx_t const subsection,
+    route_idx_t const supersection,
+    // offset of subsection in supersection
+    uint16_t const subsection_offset,
+    stop_idx_t const n_stops,
+    duration_t const threshold,
+    vector_map<transport_idx_t, bitfield_idx_t> const& before,
+    merge_stats& stats) {
+  auto const budget = static_cast<int>(2U * (n_stops - 1U)) * threshold.count();
+
+  auto const a_range = tt.route_transport_ranges_[subsection];
+  auto const b_range = tt.route_transport_ranges_[supersection];
+
+  // A starts at stop 0; its corresponding first stop in B is b_offset.
+  auto const a_dep = get_stop_times(tt, ctx, subsection, 0U, event_type::kDep);
+
+  auto const b_dep = get_stop_times(tt, ctx, supersection, subsection_offset,
+                                    event_type::kDep);
+
+  auto const is_reflexive = subsection == supersection;
+
+  auto b_first = std::size_t{0U};
+  log(log_lvl::info, "merge_duplicates",
+      "Before loop, a_dep={} on {}, b_dep={} on {}", a_dep.size(), subsection,
+      b_dep.size(), supersection);
+
+  for (auto ai = std::size_t{0U}; ai != a_dep.size(); ++ai) {
+    log(log_lvl::info, "merge_duplicates", "In outer loop");
+    auto const t_a = a_dep[ai].count();
+
+    while (b_first != b_dep.size() && b_dep[b_first].count() + budget < t_a) {
+      ++b_first;
+    }
+
+    auto const a_t = transport_idx_t{to_idx(a_range.from_) + ai};
+
+    for (auto bi = is_reflexive ? std::max(b_first, ai + 1U) : b_first;
+         bi != b_dep.size(); ++bi) {
+      log(log_lvl::info, "merge_duplicates", "In inner loop");
+
+      if (b_dep[bi].count() > t_a + budget) {
+        log(log_lvl::info, "merge_duplicates", "Too different for duplicate");
+        break;
+      }
+
+      auto const b_t = transport_idx_t{to_idx(b_range.from_) + bi};
+
+      // Check duplicate status against the original traffic days.
+      if (!(tt.bitfields_[before[a_t]] & tt.bitfields_[before[b_t]]).any() ||
+          !is_duplicate(tt, ctx, subsection, supersection, a_t, b_t,
+                        subsection_offset, n_stops, budget)) {
+        log(log_lvl::info, "merge_duplicates", "No duplicate after all?");
+
+        continue;
+      }
+
+      count_overlap(tt, a_t, b_t, stats);
+
+      // Merging itself must respect the remaining traffic days.
+      if (!(tt.bitfields_[tt.transport_traffic_days_[a_t]] &
+            tt.bitfields_[tt.transport_traffic_days_[b_t]])
+               .any()) {
+        log(log_lvl::info, "merge_duplicates",
+            "No overlapping traffic days any more");
+
+        continue;
+      }
+
+      log(log_lvl::info, "merge_duplicates", "Proceeeding to merge transports");
+
+      auto const absorbed =
+          merge_subsection(tt, ctx, a_t, b_t, subsection_offset);
+
+      ++stats.n_merges_;
+
+      if (absorbed != transport_idx_t::invalid()) {
+        ++stats.n_absorbed_transports_;
+
+        auto const p = tt.transport_section_providers_[absorbed].front();
+
+        ++stats.provider_n_absorbed_transports_[p];
+        ++stats.src_n_absorbed_transports_[tt.providers_[p].src_];
+      }
+    }
+  }
+}
+
+void merge_duplicates(
+    timetable& tt,
+    import_context& ctx,
+    merge_threshold_t const& clasz_threshold,
+    bool const intra_src,
+    bool const inter_src,
+    std::filesystem::path const& stats_dir,
+    vector_map<source_idx_t, std::string> const& src_tags,
+    vector_map<source_idx_t, src_merge_options_t> const& src_subsections) {
   auto stats = merge_stats{tt};
 
   // Duplicate detection reports on the input, not on the half-merged state.
@@ -231,6 +401,7 @@ void merge_duplicates(timetable& tt,
     route_idx_t route_;
   };
 
+  // index routes by start location
   auto const route_starts = [&]() {
     auto v = std::vector<route_start>{};
     v.reserve(tt.n_routes());
@@ -256,8 +427,7 @@ void merge_duplicates(timetable& tt,
     return v;
   }();
 
-  // Collect distinct roots that a route starts at.
-  auto const roots = [&]() {
+  auto const unique_roots = [&]() -> std::vector<location_idx_t> {
     auto v = std::vector<location_idx_t>{};
     utl::equal_ranges_linear(
         route_starts,
@@ -269,7 +439,7 @@ void merge_duplicates(timetable& tt,
   }();
 
   // Root level neighbors: location_idx -> [location_idx, ...]
-  auto const neighbours = [&]() {
+  auto const neighbours = [&]() -> vecvec<location_idx_t, location_idx_t> {
     // Every root a route stops at: seq_matches looks up all of them, not
     // only the ones a route starts at.
     auto stop_roots = std::vector<location_idx_t>{};
@@ -314,6 +484,23 @@ void merge_duplicates(timetable& tt,
     return v;
   }();
 
+  auto const is_neighbour_location =
+      [](vecvec<location_idx_t, location_idx_t> const& neighbours,
+         location_idx_t root_a, location_idx_t root_b) {
+        // Check exact match.
+        if (root_a == root_b) {
+          return true;
+        }
+
+        // Neighbor match.
+        auto const nb = neighbours[root_a];
+        if (std::binary_search(begin(nb), end(nb), root_b)) {
+          return true;
+        }
+
+        return false;
+      };
+
   auto const seq_matches = [&](route_idx_t const a, route_idx_t const b) {
     auto const sa = tt.route_location_seq_[a];
     auto const sb = tt.route_location_seq_[b];
@@ -322,15 +509,8 @@ void merge_duplicates(timetable& tt,
       auto const ra = tt.locations_.get_root_idx(stop{sa[i]}.location_idx());
       auto const rb = tt.locations_.get_root_idx(stop{sb[i]}.location_idx());
 
-      // Check exact match.
-      if (ra == rb) {
-        continue;
-      }
-
-      // Neighbor match.
-      auto const nb = neighbours[ra];
-      if (!std::binary_search(begin(nb), end(nb), rb)) {
-        return false;  // mismatch -> early exit
+      if (!is_neighbour_location(neighbours, ra, rb)) {
+        return false;
       }
     }
 
@@ -417,7 +597,7 @@ void merge_duplicates(timetable& tt,
   };
 
   // Merge.
-  for (auto const a_root : roots) {
+  for (auto const a_root : unique_roots) {
     // Merge within same root.
     merge_root_pair(a_root, a_root);
 
@@ -426,6 +606,120 @@ void merge_duplicates(timetable& tt,
       // -> merge each unordered pair exactly once.
       if (b_root > a_root) {
         merge_root_pair(a_root, b_root);
+      }
+    }
+  }
+
+  if (!src_subsections.empty()) {
+
+    // Subsection merging
+    auto possible_subsections =
+        std::views::filter(route_starts, [&](route_start r) {
+          return src_subsections.at(route_src(r.route_)).merge_subsections;
+        });
+
+    for (auto const& candidate : possible_subsections) {
+      std::vector<route_idx_t> parallel;
+
+      // collect how often other routes appear at neighbours or the candidate
+      // route
+      bool first = true;
+      for (auto const st : tt.route_location_seq_[candidate.route_]) {
+        stop s{st};
+
+        std::vector<route_idx_t> routes_at_neighbours;
+        for (auto const neighbour : neighbours[s.location_idx()]) {
+          for (auto const neighbour_route : tt.location_routes_[neighbour]) {
+            routes_at_neighbours.push_back(neighbour_route);
+          }
+        }
+
+        if (first) {
+          parallel = routes_at_neighbours;
+          std::ranges::sort(parallel);
+          utl::erase_duplicates(parallel);
+        } else {
+          std::erase_if(parallel, [&](auto const& x) {
+            return !std::ranges::binary_search(routes_at_neighbours, x);
+          });
+        }
+        first = false;
+      }
+
+      log(log_lvl::info, "merge_duplicates",
+          "Number of potential duplicates {}", parallel.size());
+
+      for (auto parallel_route : parallel) {
+        // Respect merge flags.
+        auto const same_src =
+            route_src(candidate.route_) == route_src(parallel_route);
+        if ((same_src && !intra_src) || (!same_src && !inter_src)) {
+          continue;
+        }
+
+        if (same_src && !attrs_match(candidate.route_, parallel_route)) {
+          continue;
+        }
+
+        auto const threshold = std::min(clasz_threshold[static_cast<unsigned>(
+                                            tt.route_clasz_[candidate.route_])],
+                                        clasz_threshold[static_cast<unsigned>(
+                                            tt.route_clasz_[parallel_route])]);
+
+        auto const sub_seq = tt.route_location_seq_[candidate.route_];
+        // TODO can this even happen?
+        if (sub_seq.empty()) {
+          continue;
+        }
+        auto const sub_begin = stop{sub_seq[0]};
+        // auto const sub_end = stop{sub_seq[sub_seq.size() - 1]};
+
+        auto const super_seq = tt.route_location_seq_[parallel_route];
+
+        for (auto const n : neighbours[sub_begin.location_idx()]) {
+          auto const sub_offset_it =
+              std::ranges::find_if(super_seq, [&](auto const st) {
+                auto s = stop{st};
+                return is_neighbour_location(neighbours, n, s.location_idx());
+              });
+
+          utl::verify(
+              sub_offset_it != end(super_seq),
+              "why did we find this route if it doesn't contain all stops?");
+
+          auto const sub_offset =
+              std::distance(super_seq.begin(), sub_offset_it);
+
+          log(log_lvl::info, "merge_duplicates",
+              "Found potential duplicate route");
+          log(log_lvl::info, "merge_duplicates", "offset: {}", sub_offset);
+
+          merge_route_subsection(tt, ctx, candidate.route_, parallel_route,
+                                 sub_offset, candidate.n_stops_, threshold,
+                                 traffic_days_before, stats);
+        }
+
+        // auto const sub_offset_it =
+        //     std::ranges::find_if(super_seq, [&](auto const st) {
+        //       auto s = stop{st};
+        //       return is_neighbour_location(neighbours,
+        //       sub_begin.location_idx(),
+        //                                    s.location_idx());
+        //     });
+        // utl::verify(
+        //     sub_offset_it != end(super_seq),
+        //     "why did we find this route if it doesn't contain all stops?");
+
+        // auto const sub_offset = std::distance(super_seq.begin(),
+        // sub_offset_it);
+
+        // log(log_lvl::info, "merge_duplicates",
+        //     "Found potential duplicate route");
+        // log(log_lvl::info, "merge_duplicates", "offset: {}", sub_offset);
+
+        // merge_route_subsection(tt, ctx, candidate.route_, parallel_route,
+        //                        sub_offset, candidate.n_stops_, threshold,
+        //                        traffic_days_before, stats);
       }
     }
   }

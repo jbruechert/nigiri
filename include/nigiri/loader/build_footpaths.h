@@ -22,6 +22,7 @@ struct finalize_options {
   merge_threshold_t merge_threshold_{uniform_merge_threshold(duration_t{1})};
   std::filesystem::path merge_stats_dir_{};
   vector_map<source_idx_t, std::string> src_tags_{};
+  vector_map<source_idx_t, src_merge_options_t> src_merge_options_{};
   std::function<void(timetable&,
                      mutable_fws_multimap<location_idx_t, footpath>&)>
       compute_walks_{};

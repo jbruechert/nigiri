@@ -137,7 +137,7 @@ void build_footpaths(timetable& tt,
   if (opt.merge_dupes_intra_src_ || opt.merge_dupes_inter_src_) {
     merge_duplicates(tt, ctx, opt.merge_threshold_, opt.merge_dupes_intra_src_,
                      opt.merge_dupes_inter_src_, opt.merge_stats_dir_,
-                     opt.src_tags_);
+                     opt.src_tags_, opt.src_merge_options_);
   }
 
   if (opt.compute_walks_) {

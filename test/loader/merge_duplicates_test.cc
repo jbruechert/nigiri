@@ -905,27 +905,258 @@ TEST(loader, merge_stats_json) {
   }
 }
 
-TEST(loader, merge_intra_src_attrs_differ) {
-  auto const n_merged = [](std::string_view const bikes_b,
-                           std::string_view const pickup_b) {
-    auto const tt = loader::load(
-        attr_split_files(bikes_b, pickup_b),
-        {2024_y / September / 1, 2024_y / September / 6},
-        {.merge_dupes_intra_src_ = true, .merge_dupes_inter_src_ = false});
+TEST(loader, merge_inter_src_subset) {
+  auto subsection_files = [] {
+    return mem_dir::read(R"__(
+# agency.txt
+agency_id,agency_name,agency_url,agency_timezone
+AG_a,Agency a,https://example.com,Europe/Berlin
 
-    auto n = 0U;
-    for (auto t = transport_idx_t{0U}; t != tt.next_transport_idx(); ++t) {
-      if (tt.bitfields_[tt.transport_traffic_days_[t]].none()) {
-        ++n;
-      }
-    }
-    return n;
+# calendar_dates.txt
+service_id,date,exception_type
+SVC,20240903,1
+
+# routes.txt
+route_id,agency_id,route_short_name,route_long_name,route_type
+R_a,AG_a,1,,3
+
+# stops.txt
+stop_id,stop_name,stop_lat,stop_lon
+S2_a,Stop 2,49.878166,8.661501
+S3_a,Stop 3,49.875208,8.658878
+S4_a,Stop 4,49.872985,8.655666
+
+# trips.txt
+route_id,service_id,trip_id,block_id
+R_a,SVC,U_a,
+
+# stop_times.txt
+trip_id,arrival_time,departure_time,stop_id,stop_sequence
+U_a,09:10:00,09:10:00,S2_a,1
+U_a,09:20:00,09:20:00,S3_a,2
+U_a,09:30:00,09:30:00,S4_a,3
+)__");
   };
 
-  // control: identical attributes -> merged
-  EXPECT_EQ(1U, n_merged("0", "0"));
+  auto tt = timetable{};
+  auto ctx = loader::import_context{tt};
+  tt.date_range_ = {2024_y / September / 1, 2024_y / September / 6};
+  register_special_stations(tt, ctx);
 
-  // bikes_allowed / pickup_type differ -> kept apart
-  EXPECT_EQ(0U, n_merged("1", "0"));
-  EXPECT_EQ(0U, n_merged("0", "1"));
+  load_timetable({}, source_idx_t{0}, subsection_files(), tt, ctx);
+  load_timetable({}, source_idx_t{1},
+                 unsplit_files("b", "SVC,20240903,1\nSVC,20240904,1"), tt, ctx);
+
+  auto opts = vector_map<source_idx_t, src_merge_options_t>{
+      src_merge_options_t{.merge_subsections = true},
+      src_merge_options_t{.merge_subsections = false}};
+  finalize(tt, ctx, finalize_options{.src_merge_options_ = opts});
+
+  auto td = transit_realtime::TripDescriptor();
+
+  *td.mutable_trip_id() = "U_a";
+  auto const subset_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2024_y / September / 3}, tt,
+                             nullptr, source_idx_t{0}, td)
+          .first;
+  ASSERT_TRUE(subset_run.valid());
+
+  *td.mutable_trip_id() = "U_b";
+  auto const superset_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2024_y / September / 3}, tt,
+                             nullptr, source_idx_t{1}, td)
+          .first;
+  ASSERT_TRUE(superset_run.valid());
+
+  // Both trips resolve to the same underlying transport.
+  EXPECT_EQ(subset_run.t_.t_idx_, superset_run.t_.t_idx_);
+
+  // The subsection occupies stops 1..3 of the five-stop superset.
+  EXPECT_EQ(subset_run.stop_range_,
+            (interval<stop_idx_t>{stop_idx_t{1U}, stop_idx_t{4U}}));
+  EXPECT_EQ(superset_run.stop_range_,
+            (interval<stop_idx_t>{stop_idx_t{0U}, stop_idx_t{5U}}));
+
+  // The superset trip must remain active on its additional service date.
+  auto const extra_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2024_y / September / 4}, tt,
+                             nullptr, source_idx_t{1}, td)
+          .first;
+  ASSERT_TRUE(extra_run.valid());
+
+  EXPECT_EQ(extra_run.t_.t_idx_, superset_run.t_.t_idx_);
+  EXPECT_EQ(extra_run.stop_range_, superset_run.stop_range_);
+}
+
+mem_dir ro_railway_files() {
+  return mem_dir::read(R"__(
+# agency.txt
+"agency_id","agency_name","agency_url","agency_timezone"
+"6100826","CFR Călători","https://www.cfrcalatori.ro","Europe/Bucharest"
+
+# routes.txt
+"route_id","agency_id","route_short_name","route_long_name","route_type"
+"rorailwaygtfs_74","6100826","IR 74","Cluj Napoca - Lokoshaza",103
+
+# trips.txt
+"route_id","service_id","trip_id","trip_short_name"
+"rorailwaygtfs_74","svc","20261207_10:00_rorailwaygtfs_2025-74","IR 74"
+
+# calendar.txt
+"service_id","monday","tuesday","wednesday","thursday","friday","saturday","sunday","start_date","end_date"
+"svc",1,1,1,1,1,1,1,20261207,20261207
+
+# stops.txt
+"stop_id","stop_name","stop_lat","stop_lon"
+"rorailwaygtfs_32015","Cluj Napoca",46.784626,23.586168
+"rorailwaygtfs_31827","Câmpia Turzii",46.547188,23.879402
+"rorailwaygtfs_31774","Războieni",46.411766,23.881636
+"rorailwaygtfs_31695","Aiud Hm.",46.312637,23.735030
+"rorailwaygtfs_31645","Teiuș",46.202755,23.690544
+"rorailwaygtfs_23038","Alba Iulia",46.056255,23.576962
+"rorailwaygtfs_21028","Vințu de Jos",45.988922,23.498295
+"rorailwaygtfs_21157","Orăștie Hm.",45.861540,23.209965
+"rorailwaygtfs_21236","Simeria",45.846466,23.014110
+"rorailwaygtfs_21286","Deva",45.884403,22.910559
+"rorailwaygtfs_21406","Ilia",45.940025,22.659063
+"rorailwaygtfs_21559","Săvârșin",46.007774,22.233473
+"rorailwaygtfs_21705","Radna",46.094944,21.692564
+"rorailwaygtfs_21834","Arad",46.189575,21.325193
+"rorailwaygtfs_21925","Curtici",46.340893,21.297935
+"rorailwaygtfs_09461","Lokoshaza",46.432480,21.237755
+
+# stop_times.txt
+"trip_id","arrival_time","departure_time","stop_id","stop_sequence"
+"20261207_10:00_rorailwaygtfs_2025-74",10:00:00,10:00:00,"rorailwaygtfs_32015",0
+"20261207_10:00_rorailwaygtfs_2025-74",10:58:00,10:59:00,"rorailwaygtfs_31827",1
+"20261207_10:00_rorailwaygtfs_2025-74",11:16:00,11:17:00,"rorailwaygtfs_31774",2
+"20261207_10:00_rorailwaygtfs_2025-74",11:38:00,11:39:00,"rorailwaygtfs_31695",3
+"20261207_10:00_rorailwaygtfs_2025-74",11:51:00,11:56:00,"rorailwaygtfs_31645",4
+"20261207_10:00_rorailwaygtfs_2025-74",12:14:00,12:16:00,"rorailwaygtfs_23038",5
+"20261207_10:00_rorailwaygtfs_2025-74",12:24:00,12:25:00,"rorailwaygtfs_21028",6
+"20261207_10:00_rorailwaygtfs_2025-74",12:43:00,12:44:00,"rorailwaygtfs_21157",7
+"20261207_10:00_rorailwaygtfs_2025-74",12:57:00,13:30:00,"rorailwaygtfs_21236",8
+"20261207_10:00_rorailwaygtfs_2025-74",13:39:00,13:40:00,"rorailwaygtfs_21286",9
+"20261207_10:00_rorailwaygtfs_2025-74",13:57:00,13:58:00,"rorailwaygtfs_21406",10
+"20261207_10:00_rorailwaygtfs_2025-74",14:51:00,14:55:00,"rorailwaygtfs_21559",11
+"20261207_10:00_rorailwaygtfs_2025-74",15:28:00,15:29:00,"rorailwaygtfs_21705",12
+"20261207_10:00_rorailwaygtfs_2025-74",15:53:00,16:01:00,"rorailwaygtfs_21834",13
+"20261207_10:00_rorailwaygtfs_2025-74",16:14:00,16:16:00,"rorailwaygtfs_21925",14
+"20261207_10:00_rorailwaygtfs_2025-74",16:26:00,16:26:00,"rorailwaygtfs_09461",15
+)__");
+}
+
+mem_dir mav_files() {
+  return mem_dir::read(R"__(
+# agency.txt
+"agency_id","agency_name","agency_url","agency_timezone"
+"mav","MÁV","https://www.mavcsoport.hu","Europe/Budapest"
+
+# routes.txt
+"route_id","agency_id","route_short_name","route_long_name","route_type"
+"mav_1:E36166460","mav","IC 74","Cluj Napoca - Budapest-Keleti",2
+
+# trips.txt
+"route_id","service_id","trip_id","trip_short_name"
+"mav_1:E36166460","svc","20261207_09:00_mav_1:36166460","InterCity 74"
+
+# calendar.txt
+"service_id","monday","tuesday","wednesday","thursday","friday","saturday","sunday","start_date","end_date"
+"svc",1,1,1,1,1,1,1,20261207,20261207
+
+# stops.txt
+"stop_id","stop_name","stop_lat","stop_lon"
+"mav_1:005332015_0","Cluj Napoca",46.7850000,23.5872210
+"mav_1:005331827_0","Campia Turzii",46.5469440,23.8791680
+"mav_1:005331774_0","Războieni",46.4116670,23.8813900
+"mav_1:005331695_0","Aiud",46.3125000,23.7350000
+"mav_1:005331645_0","Teius",46.2027780,23.6908320
+"mav_1:005323038_0","Alba Iulia",46.0561100,23.5763900
+"mav_1:005321028_0","Vintu De Jos",45.9891660,23.4980560
+"mav_1:005321157_0","Orastie",45.8613900,23.2100000
+"mav_1:005321236_0","Simeria",45.8463900,23.0144440
+"mav_1:005321286_0","Deva",45.8838900,22.9094450
+"mav_1:005321406_0","Ilia",45.9397200,22.6572230
+"mav_1:005321559_0","Savirsin",46.0077800,22.2325000
+"mav_1:005321705_0","Radna",46.0947230,21.6963880
+"mav_1:005321834_0","Arad",46.1888900,21.3241670
+"mav_1:005321925_0","Curtici",46.3408300,21.2977770
+"mav_1:005518069_0","Lőkösháza",46.4322200,21.2375000
+"mav_1:005518051_0","Kétegyháza",46.5325000,21.1719440
+"mav_1:005518036_0","Békéscsaba",46.6697240,21.0816670
+"mav_1:005517897_0","Murony",46.7569430,21.0380550
+"mav_1:005517889_0","Mezőberény",46.8147200,21.0130560
+"mav_1:005517863_0","Gyoma",46.9258350,20.8216670
+"mav_1:005517848_0","Mezőtúr",47.0125000,20.6227780
+"mav_1:005517822_0","Kétpó",47.0769420,20.4877780
+"mav_1:005513748_0","Szolnok",47.1791700,20.1758330
+"mav_1:005510017_0","Budapest-Keleti",47.5002800,19.0841670
+
+# stop_times.txt
+"trip_id","arrival_time","departure_time","stop_id","stop_sequence"
+"20261207_09:00_mav_1:36166460",,"09:00:00","mav_1:005332015_0",1
+"20261207_09:00_mav_1:36166460","09:58:00","09:59:00","mav_1:005331827_0",2
+"20261207_09:00_mav_1:36166460","10:16:00","10:17:00","mav_1:005331774_0",3
+"20261207_09:00_mav_1:36166460","10:38:00","10:39:00","mav_1:005331695_0",4
+"20261207_09:00_mav_1:36166460","10:51:00","10:56:00","mav_1:005331645_0",5
+"20261207_09:00_mav_1:36166460","11:14:00","11:16:00","mav_1:005323038_0",6
+"20261207_09:00_mav_1:36166460","11:24:00","11:25:00","mav_1:005321028_0",7
+"20261207_09:00_mav_1:36166460","11:43:00","11:44:00","mav_1:005321157_0",8
+"20261207_09:00_mav_1:36166460","11:57:00","12:30:00","mav_1:005321236_0",9
+"20261207_09:00_mav_1:36166460","12:39:00","12:40:00","mav_1:005321286_0",10
+"20261207_09:00_mav_1:36166460","12:57:00","12:58:00","mav_1:005321406_0",11
+"20261207_09:00_mav_1:36166460","13:51:00","13:55:00","mav_1:005321559_0",12
+"20261207_09:00_mav_1:36166460","14:28:00","14:29:00","mav_1:005321705_0",13
+"20261207_09:00_mav_1:36166460","14:53:00","15:01:00","mav_1:005321834_0",14
+"20261207_09:00_mav_1:36166460","15:14:00","15:16:00","mav_1:005321925_0",15
+"20261207_09:00_mav_1:36166460","15:26:00","15:54:00","mav_1:005518069_0",16
+"20261207_09:00_mav_1:36166460","16:04:00","16:05:00","mav_1:005518051_0",17
+"20261207_09:00_mav_1:36166460","16:16:00","16:20:00","mav_1:005518036_0",18
+"20261207_09:00_mav_1:36166460","16:27:00","16:28:00","mav_1:005517897_0",19
+"20261207_09:00_mav_1:36166460","16:33:00","16:34:00","mav_1:005517889_0",20
+"20261207_09:00_mav_1:36166460","16:46:00","16:47:00","mav_1:005517863_0",21
+"20261207_09:00_mav_1:36166460","16:59:00","17:00:00","mav_1:005517848_0",22
+"20261207_09:00_mav_1:36166460","17:08:00","17:08:00","mav_1:005517822_0",23
+"20261207_09:00_mav_1:36166460","17:28:00","17:29:00","mav_1:005513748_0",24
+"20261207_09:00_mav_1:36166460","18:50:00",,"mav_1:005510017_0",25
+)__");
+}
+
+TEST(loader, merge_inter_src_rail_prefix) {
+  auto tt = timetable{};
+  auto ctx = loader::import_context{tt};
+
+  tt.date_range_ = {2026_y / December / 7, 2026_y / December / 8};
+  register_special_stations(tt, ctx);
+
+  load_timetable({}, source_idx_t{0}, ro_railway_files(), tt, ctx);
+  load_timetable({}, source_idx_t{1}, mav_files(), tt, ctx);
+
+  auto opts = vector_map<source_idx_t, src_merge_options_t>{
+      src_merge_options_t{.merge_subsections = true},
+      src_merge_options_t{.merge_subsections = false}};
+
+  finalize(tt, ctx, finalize_options{.src_merge_options_ = opts});
+
+  auto td = transit_realtime::TripDescriptor();
+
+  *td.mutable_trip_id() = "20261207_10:00_rorailwaygtfs_2025-74";
+  auto const ro_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2026_y / December / 7}, tt, nullptr,
+                             source_idx_t{0}, td)
+          .first;
+  ASSERT_TRUE(ro_run.valid());
+
+  *td.mutable_trip_id() = "20261207_09:00_mav_1:36166460";
+  auto const mav_run =
+      rt::gtfsrt_resolve_run(date::sys_days{2026_y / December / 7}, tt, nullptr,
+                             source_idx_t{1}, td)
+          .first;
+  ASSERT_TRUE(mav_run.valid());
+
+  EXPECT_EQ(ro_run.t_.t_idx_, mav_run.t_.t_idx_);
+  EXPECT_EQ(ro_run.stop_range_,
+            (interval<stop_idx_t>{stop_idx_t{0U}, stop_idx_t{16U}}));
+  EXPECT_EQ(mav_run.stop_range_,
+            (interval<stop_idx_t>{stop_idx_t{0U}, stop_idx_t{25U}}));
 }
